@@ -76,6 +76,16 @@ func DeepUnknown(t tftypes.Type, v tftypes.Value, p *tftypes.AttributePath) (tft
 		if err != nil {
 			return tftypes.Value{}, p.NewError(err)
 		}
+		// Element types follow the values the recursion produced, exactly as
+		// the object case above does with otypes. Recursing can hand back a
+		// value the scaffold does not describe -- a nested tuple that was
+		// broadcast to a different length, or a DynamicPseudoType resolved to
+		// whatever concrete type the value carries -- and tftypes.NewValue
+		// panics when the type it is given disagrees with the value.
+		//
+		// Built into a fresh slice: atts aliases the scaffold's own element
+		// types whenever no broadcast was needed, and must not be written to.
+		etypes := make([]tftypes.Type, len(atts))
 		for i, et := range atts {
 			np := p.WithElementKeyInt(i)
 			nv, err := DeepUnknown(et, vals[i], np)
@@ -83,8 +93,9 @@ func DeepUnknown(t tftypes.Type, v tftypes.Value, p *tftypes.AttributePath) (tft
 				return tftypes.Value{}, np.NewError(err)
 			}
 			vals[i] = nv
+			etypes[i] = nv.Type()
 		}
-		return tftypes.NewValue(tftypes.Tuple{ElementTypes: atts}, vals), nil
+		return tftypes.NewValue(tftypes.Tuple{ElementTypes: etypes}, vals), nil
 	case t.Is(tftypes.List{}) || t.Is(tftypes.Set{}):
 		if v.IsNull() {
 			return tftypes.NewValue(t, tftypes.UnknownValue), nil

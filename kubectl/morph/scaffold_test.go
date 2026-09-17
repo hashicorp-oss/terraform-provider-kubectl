@@ -326,3 +326,63 @@ func TestDeepUnknown(t *testing.T) {
 		})
 	}
 }
+
+// A tuple whose element carries a nested tuple that has to be broadcast.
+//
+// This is the shape of the Cluster API Cluster's
+// spec.topology.workers.machineDeployments[*].variables.overrides: `value` is
+// x-kubernetes-preserve-unknown-fields, so it resolves to DynamicPseudoType,
+// and an array whose element type contains one cannot be a List -- the OpenAPI
+// scaffold therefore describes it as a tuple of exactly one element. A live
+// object with two overrides has to be broadcast against that, and the element
+// types the recursion produces must reach the tuple that is built from them.
+func TestDeepUnknownTupleElementTypesFollowValues(t *testing.T) {
+	override := func(value tftypes.Type) tftypes.Type {
+		return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+			"name":  tftypes.String,
+			"value": value,
+		}}
+	}
+
+	// What the scaffold describes: one element, dynamic value.
+	scaffold := tftypes.Tuple{ElementTypes: []tftypes.Type{
+		tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+			"overrides": tftypes.Tuple{
+				ElementTypes: []tftypes.Type{override(tftypes.DynamicPseudoType)},
+			},
+		}},
+	}}
+
+	// What the live object carries: two overrides, of different value types.
+	overrides := tftypes.Tuple{ElementTypes: []tftypes.Type{
+		override(tftypes.String),
+		override(tftypes.Number),
+	}}
+	deployment := tftypes.Object{AttributeTypes: map[string]tftypes.Type{"overrides": overrides}}
+	deployments := tftypes.Tuple{ElementTypes: []tftypes.Type{deployment}}
+
+	value := tftypes.NewValue(deployments, []tftypes.Value{
+		tftypes.NewValue(deployment, map[string]tftypes.Value{
+			"overrides": tftypes.NewValue(overrides, []tftypes.Value{
+				tftypes.NewValue(override(tftypes.String), map[string]tftypes.Value{
+					"name":  tftypes.NewValue(tftypes.String, "imageFactory"),
+					"value": tftypes.NewValue(tftypes.String, "schematic"),
+				}),
+				tftypes.NewValue(override(tftypes.Number), map[string]tftypes.Value{
+					"name":  tftypes.NewValue(tftypes.String, "replicas"),
+					"value": tftypes.NewValue(tftypes.Number, 2),
+				}),
+			}),
+		}),
+	})
+
+	got, err := DeepUnknown(scaffold, value, tftypes.NewAttributePath())
+	if err != nil {
+		t.Fatalf("DeepUnknown returned an error: %s", err)
+	}
+
+	// Every value is known, so nothing is replaced and the result is the input.
+	if !cmp.Equal(got, value, cmp.Exporter(func(reflect.Type) bool { return true })) {
+		t.Errorf("result does not match the input\n\texpected:\t%#v\n\treceived:\t%#v", value, got)
+	}
+}
