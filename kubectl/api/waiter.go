@@ -47,10 +47,14 @@ type FieldMatcher struct {
 	ValueMatcher *regexp.Regexp
 }
 
-// ConditionMatcher describes a condition type/status pair to wait for.
+// ConditionMatcher describes a condition to wait for: its type, the status
+// and reason it must carry, and a regular expression its message must
+// match. An empty Status, Reason or Message matches any.
 type ConditionMatcher struct {
-	Type   string
-	Status string
+	Type    string
+	Status  string
+	Reason  string
+	Message string
 }
 
 // NewResourceWaiterFromConfig constructs an appropriate Waiter from framework wait model values.
@@ -420,8 +424,19 @@ func (w *ConditionsWaiterV2) Wait(ctx context.Context) error {
 						if !ok {
 							continue
 						}
-						if ccc["type"].(string) == c.Type {
-							conditionMet = ccc["status"].(string) == c.Status
+						if t, _ := ccc["type"].(string); t == c.Type {
+							status, _ := ccc["status"].(string)
+							reason, _ := ccc["reason"].(string)
+							conditionMet = (c.Status == "" || status == c.Status) &&
+								(c.Reason == "" || reason == c.Reason)
+							if conditionMet && c.Message != "" {
+								message, _ := ccc["message"].(string)
+								matched, err := regexp.MatchString(c.Message, message)
+								if err != nil {
+									return fmt.Errorf("invalid condition message regex %q: %w", c.Message, err)
+								}
+								conditionMet = matched
+							}
 							break
 						}
 					}

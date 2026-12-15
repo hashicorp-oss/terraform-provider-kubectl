@@ -807,6 +807,7 @@ Optional:
 
 Optional:
 
+- `reason` (String) The condition reason to match. Unset, any reason matches.
 - `status` (String) The condition status to match.
 - `type` (String) The type of condition to check.
 
@@ -867,7 +868,8 @@ Optional:
 
 Optional:
 
-- `status` (String) The condition status.
+- `reason` (String) The condition reason. Unset, any reason matches.
+- `status` (String) The condition status. Unset, any status matches.
 - `type` (String) The type of condition.
 
 

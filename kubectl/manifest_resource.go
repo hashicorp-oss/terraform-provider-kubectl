@@ -98,6 +98,9 @@ type waitFieldModel struct {
 type waitConditionModel struct {
 	Type   types.String `tfsdk:"type"`
 	Status types.String `tfsdk:"status"`
+	Reason types.String `tfsdk:"reason"`
+	// Message is a regular expression the condition's message must match.
+	Message types.String `tfsdk:"message"`
 }
 
 // errorModel describes the error attribute.
@@ -149,6 +152,7 @@ func waitBlockAttrTypes() map[string]attr.Type {
 			AttrTypes: map[string]attr.Type{
 				"type":   types.StringType,
 				"status": types.StringType,
+				"reason": types.StringType,
 			},
 		}},
 	}
@@ -168,6 +172,7 @@ func errorAttrTypes() map[string]attr.Type {
 			AttrTypes: map[string]attr.Type{
 				"type":   types.StringType,
 				"status": types.StringType,
+				"reason": types.StringType,
 			},
 		}},
 	}
@@ -439,7 +444,15 @@ func (r *manifestResource) Schema(
 								},
 								"status": schema.StringAttribute{
 									Optional:            true,
-									MarkdownDescription: "The condition status.",
+									MarkdownDescription: "The condition status. Unset, any status matches.",
+								},
+								"reason": schema.StringAttribute{
+									Optional:            true,
+									MarkdownDescription: "The condition reason. Unset, any reason matches.",
+								},
+								"message": schema.StringAttribute{
+									Optional:            true,
+									MarkdownDescription: "A regular expression the condition message must match. Unset, any message matches.",
 								},
 							},
 						},
@@ -490,6 +503,14 @@ func (r *manifestResource) Schema(
 								"status": schema.StringAttribute{
 									Optional:            true,
 									MarkdownDescription: "The condition status to match.",
+								},
+								"reason": schema.StringAttribute{
+									Optional:            true,
+									MarkdownDescription: "The condition reason to match. Unset, any reason matches.",
+								},
+								"message": schema.StringAttribute{
+									Optional:            true,
+									MarkdownDescription: "A regular expression the condition message must match, to tell a failure from progress when both report the same reason. Unset, any message matches.",
 								},
 							},
 						},
@@ -2186,8 +2207,10 @@ func (r *manifestResource) applyManifest(
 		var conditionMatchers []api.ConditionMatcher
 		for _, c := range conditions {
 			conditionMatchers = append(conditionMatchers, api.ConditionMatcher{
-				Type:   c.Type.ValueString(),
-				Status: c.Status.ValueString(),
+				Type:    c.Type.ValueString(),
+				Status:  c.Status.ValueString(),
+				Reason:  c.Reason.ValueString(),
+				Message: c.Message.ValueString(),
 			})
 		}
 
@@ -2305,6 +2328,14 @@ func checkErrorOnConditions(
 	for _, c := range errorConditions {
 		condType := c.Type.ValueString()
 		condStatus := c.Status.ValueString()
+		condReason := c.Reason.ValueString()
+		var condMessage *regexp.Regexp
+		if m := c.Message.ValueString(); m != "" {
+			condMessage, err = regexp.Compile(m)
+			if err != nil {
+				return fmt.Errorf("error condition: invalid message regex %q: %w", m, err)
+			}
+		}
 
 		conditionsVal := gojsonq.New().FromString(jsonStr).Find("status.conditions")
 		if conditionsVal == nil {
@@ -2323,9 +2354,11 @@ func checkErrorOnConditions(
 			}
 			t, _ := condMap["type"].(string)
 			s, _ := condMap["status"].(string)
-			if (condType == "" || t == condType) && (condStatus == "" || s == condStatus) {
-				reason, _ := condMap["reason"].(string)
-				message, _ := condMap["message"].(string)
+			reason, _ := condMap["reason"].(string)
+			message, _ := condMap["message"].(string)
+			if (condType == "" || t == condType) && (condStatus == "" || s == condStatus) &&
+				(condReason == "" || reason == condReason) &&
+				(condMessage == nil || condMessage.MatchString(message)) {
 				return &MatchingConditionError{
 					Msg: fmt.Sprintf(
 						"error condition met for %s: condition type=%s status=%s reason=%s message=%s",
