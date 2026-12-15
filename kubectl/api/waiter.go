@@ -414,14 +414,16 @@ func (w *ConditionsWaiterV2) Wait(ctx context.Context) error {
 			return fmt.Errorf("resource was deleted")
 		}
 
-		if status, ok := res.Object["status"].(map[string]any); ok {
+		// Right after an apply the status still describes the previous
+		// generation, whose conditions may already read as met.
+		if status, ok := res.Object["status"].(map[string]any); ok && StatusCurrent(res.Object) {
 			if conditions, ok := status["conditions"].([]any); ok && len(conditions) > 0 {
 				conditionsMet := true
 				for _, c := range w.Conditions {
 					conditionMet := false
 					for _, cc := range conditions {
 						ccc, ok := cc.(map[string]any)
-						if !ok {
+						if !ok || !ConditionCurrent(res.Object, ccc) {
 							continue
 						}
 						if t, _ := ccc["type"].(string); t == c.Type {
@@ -433,7 +435,11 @@ func (w *ConditionsWaiterV2) Wait(ctx context.Context) error {
 								message, _ := ccc["message"].(string)
 								matched, err := regexp.MatchString(c.Message, message)
 								if err != nil {
-									return fmt.Errorf("invalid condition message regex %q: %w", c.Message, err)
+									return fmt.Errorf(
+										"invalid condition message regex %q: %w",
+										c.Message,
+										err,
+									)
 								}
 								conditionMet = matched
 							}
@@ -452,6 +458,59 @@ func (w *ConditionsWaiterV2) Wait(ctx context.Context) error {
 
 	w.Logger.Info("[Wait] All conditions met.\n")
 	return nil
+}
+
+// StatusCurrent reports whether obj's status describes its current
+// generation: status.observedGeneration, where the object reports one, is
+// at least metadata.generation. An object that reports none is taken as
+// current.
+func StatusCurrent(obj map[string]any) bool {
+	return observedAtLeast(obj, nested(obj, "status", "observedGeneration"))
+}
+
+// ConditionCurrent reports whether a condition of obj describes its current
+// generation: the condition's observedGeneration, where it has one, is at
+// least metadata.generation.
+func ConditionCurrent(obj, condition map[string]any) bool {
+	return observedAtLeast(obj, condition["observedGeneration"])
+}
+
+func observedAtLeast(obj map[string]any, observed any) bool {
+	if observed == nil {
+		return true
+	}
+	generation, ok := toInt64(nested(obj, "metadata", "generation"))
+	if !ok {
+		return true
+	}
+	o, ok := toInt64(observed)
+	return !ok || o >= generation
+}
+
+func nested(obj map[string]any, keys ...string) any {
+	var cur any = obj
+	for _, k := range keys {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = m[k]
+	}
+	return cur
+}
+
+func toInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	case float64:
+		return int64(n), true
+	}
+	return 0, false
 }
 
 // ConditionsWaiter will wait for the specified conditions on

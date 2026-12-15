@@ -807,6 +807,7 @@ Optional:
 
 Optional:
 
+- `message` (String) A regular expression the condition message must match, to tell a failure from progress when both report the same reason. Unset, any message matches.
 - `reason` (String) The condition reason to match. Unset, any reason matches.
 - `status` (String) The condition status to match.
 - `type` (String) The type of condition to check.
@@ -868,6 +869,7 @@ Optional:
 
 Optional:
 
+- `message` (String) A regular expression the condition message must match. Unset, any message matches.
 - `reason` (String) The condition reason. Unset, any reason matches.
 - `status` (String) The condition status. Unset, any status matches.
 - `type` (String) The type of condition.

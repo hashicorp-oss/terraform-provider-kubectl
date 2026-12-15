@@ -150,9 +150,10 @@ func waitBlockAttrTypes() map[string]attr.Type {
 		}},
 		"conditions": types.ListType{ElemType: types.ObjectType{
 			AttrTypes: map[string]attr.Type{
-				"type":   types.StringType,
-				"status": types.StringType,
-				"reason": types.StringType,
+				"type":    types.StringType,
+				"status":  types.StringType,
+				"reason":  types.StringType,
+				"message": types.StringType,
 			},
 		}},
 	}
@@ -170,9 +171,10 @@ func errorAttrTypes() map[string]attr.Type {
 		}},
 		"conditions": types.ListType{ElemType: types.ObjectType{
 			AttrTypes: map[string]attr.Type{
-				"type":   types.StringType,
-				"status": types.StringType,
-				"reason": types.StringType,
+				"type":    types.StringType,
+				"status":  types.StringType,
+				"reason":  types.StringType,
+				"message": types.StringType,
 			},
 		}},
 	}
@@ -2287,6 +2289,12 @@ func checkErrorOnConditions(
 		return nil //nolint:nilerr
 	}
 
+	// A status that still describes an earlier generation says nothing
+	// about this apply: a failure it reports may be the one this apply fixes.
+	if !api.StatusCurrent(res.Object) {
+		return nil
+	}
+
 	jsonStr := string(yamlJSON)
 
 	// Check field matchers
@@ -2349,7 +2357,7 @@ func checkErrorOnConditions(
 
 		for _, cond := range condSlice {
 			condMap, ok := cond.(map[string]any)
-			if !ok {
+			if !ok || !api.ConditionCurrent(res.Object, condMap) {
 				continue
 			}
 			t, _ := condMap["type"].(string)

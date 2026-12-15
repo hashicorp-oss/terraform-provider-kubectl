@@ -65,3 +65,54 @@ func TestConditionsWaiterV2_MatchesReason(t *testing.T) {
 		})
 	}
 }
+
+// Right after an apply, the status still describes the previous generation:
+// its Ready=True must not end the wait. Once the controller has observed the
+// new generation, the same condition does.
+func TestConditionsWaiterV2_IgnoresAnEarlierGenerationsStatus(t *testing.T) {
+	gvr := schema.GroupVersionResource{
+		Group: "addons.cluster.x-k8s.io", Version: "v1alpha1", Resource: "helmchartproxies",
+	}
+	proxy := func(observed int64) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "addons.cluster.x-k8s.io/v1alpha1",
+			"kind":       "HelmChartProxy",
+			"metadata": map[string]any{
+				"name":       "clustarr",
+				"namespace":  "default",
+				"generation": int64(302),
+			},
+			"status": map[string]any{
+				"observedGeneration": observed,
+				"conditions": []any{map[string]any{
+					"type": "Ready", "status": "True", "observedGeneration": observed,
+				}},
+			},
+		}}
+	}
+	for observed, wantMet := range map[int64]bool{301: false, 302: true} {
+		client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+			runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{gvr: "HelmChartProxyList"},
+			proxy(observed),
+		)
+		w := &ConditionsWaiterV2{
+			Resource:     client.Resource(gvr).Namespace("default"),
+			ResourceName: "clustarr",
+			Conditions:   []ConditionMatcher{{Type: "Ready", Status: "True"}},
+			Logger:       hclog.NewNullLogger(),
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := w.Wait(ctx)
+		cancel()
+		if met := err == nil; met != wantMet {
+			t.Errorf(
+				"observedGeneration %d: met = %v (err %v), want %v",
+				observed,
+				met,
+				err,
+				wantMet,
+			)
+		}
+	}
+}
